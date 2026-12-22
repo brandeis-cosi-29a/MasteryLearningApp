@@ -97,6 +97,16 @@
               <% } else if (studentAnswers.length > 1) {
                                     jsonRow.grades.push(-2)
                                     %>
+              <!-- Each student should have one answer per problem. Show the
+                   duplicates instead of a blank cell, which would look like a
+                   skill that was already mastered. -->
+              <span class="duplicate-answers" style="color:red"
+                    title="This student has more than one answer to this problem. Grades combine all of them; check each one and ask an admin to remove the extra copy.">
+                &#9888; <%= studentAnswers.length %> answers:
+              </span>
+              <% studentAnswers.forEach((a, k) => { %>
+                <a href="/showReviewsOfAnswer/<%= courseId %>/<%= psetId %>/<%= a._id %>">#<%= k + 1 %></a>
+              <% }) %>
               <% } else if (!answerId) {
                                     jsonRow.grades.push(0)
                                    %>

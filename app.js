@@ -4600,35 +4600,30 @@ this is the route for recording that a student didn't answer a question
 app.get("/gradeProblemWithoutAnswer/:courseId/:psetId/:probId/:studentId", authorize, hasStaffAccess,
 async (req, res, next) => {
 try {
-  const courseId = req.params.courseId;
-  const probId = req.params.probId;
-  const psetId = req.params.psetId;
-  const studentId = req.params.studentId;
+  const {courseId, psetId, studentId} = req.params;
+  // authorize has already checked that the problem is in this pset and course,
+  // and that the student belongs to the course.
+  const problem = req.courseScope.problem;
 
-  let problem = await Problem.findOne({_id: probId});
-
-  const answers = await Answer.find({courseId: req.params.courseId, studentId: studentId, problemId: probId});
-
-  if (!answers){
-    res.send("this user already has answered the question")
-  }else {
-    let answer = await Answer.findOne({courseId: req.params.courseId, problemId: probId, studentId: studentId});
-    let newAnswer = new Answer({
-      studentId: studentId,
-      courseId: problem.courseId,
+  // Each student has at most one Answer per problem (see /saveAnswer). Reuse
+  // the existing one if there is one, so clicking "+" again (or from a stale
+  // tab) does not create a second placeholder that hides this grid cell.
+  // A single upsert does this check and insert in one call, so repeat clicks
+  // reach the same answer. Two requests at exactly the same moment can still
+  // each insert one, until there is a unique index on these three fields.
+  const answer = await Answer.findOneAndUpdate(
+    {courseId: problem.courseId, problemId: problem._id, studentId},
+    {$setOnInsert: {
       psetId: problem.psetId,
-      problemId: problem._id,
       answer: "no answer",
       reviewers: [],
       numReviews: 0,
       pendingReviewers: [],
       createdAt: new Date(),
-    });
+    }},
+    {upsert: true, new: true});
 
-    await newAnswer.save();
-    
-    res.redirect('/gradeProblem/'+courseId+"/"+psetId+"/"+probId+"/"+studentId)
-  }
+  res.redirect("/showReviewsOfAnswer/" + courseId + "/" + psetId + "/" + answer._id);
 } catch (e) {
     next(e);
 }
