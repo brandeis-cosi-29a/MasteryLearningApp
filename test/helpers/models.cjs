@@ -87,7 +87,7 @@ function models() {
     Document.findOneAndDelete = Document.deleteMany;
     Document.findOneAndUpdate = async (q, update, options = {}) => {
       let doc = await Document.findOne(q);
-      if (!doc && options.upsert) doc = new Document(q);
+      if (!doc && options.upsert) doc = new Document({...q, ...update.$setOnInsert});
       if (!doc) return null;
       const before = new Document({...doc});
       Object.assign(doc, update.$set || (Object.keys(update).some(k => k.startsWith('$')) ? {} : update));
