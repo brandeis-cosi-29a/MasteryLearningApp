@@ -51,7 +51,7 @@ function fixture(options = {}) {
     dotenv: {config() {}}, morgan: () => (req, res, next) => next(),
     mongoose: {Types, connect: () => Promise.resolve(), connection: Object.assign(new EventEmitter(), {getClient: () => ({})})},
     '@aws-sdk/client-s3': {...s3Sdk, S3Client: s3.S3Client},
-    'connect-mongo': {create: () => new session.MemoryStore()},
+    'connect-mongo': {MongoStore: {create: () => new session.MemoryStore()}},
     './routes/authRouter': authRouter, './routes/similarity': similarity,
     './routes/updatesARCHIVED.js': {}, './routes/authFunctions.js': auth,
     './routes/materialAccess': material, './routes/courseOwnerAccess': owners,

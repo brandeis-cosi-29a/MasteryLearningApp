@@ -95,7 +95,7 @@ function models() {
       for (const [key, value] of Object.entries(update.$push || {})) doc[key] = [...(doc[key] || []), value];
       for (const [key, value] of Object.entries(update.$pull || {})) doc[key] = (doc[key] || []).filter(v => !equal(v, value));
       for (const [key, values] of Object.entries(update.$pullAll || {})) doc[key] = (doc[key] || []).filter(v => !values.some(x => equal(v, x)));
-      await doc.save(); return options.new ? doc : before;
+      await doc.save(); return options.returnDocument === 'after' || options.new ? doc : before;
     };
     Document.findByIdAndUpdate = (value, update) => Document.findOneAndUpdate({_id: value}, update);
     Document.updateOne = Document.findOneAndUpdate;

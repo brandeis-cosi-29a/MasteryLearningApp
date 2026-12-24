@@ -181,33 +181,42 @@ missing-route pages must return their proper statuses. See the upstream
 
 ### MongoDB and sessions
 
-MLA uses Mongoose 8 and connect-mongo 5 with the MongoDB 6 driver. The session
-store waits for Mongoose to connect, then shares that driver's client and database.
+MLA uses Mongoose 9 and connect-mongo 6 with the MongoDB 7 driver. Run Node 24
+(as pinned in `package.json`) and MongoDB Server 4.4 or newer. The direct driver
+range stays on the same minor as Mongoose's driver so both libraries share one
+installed copy. connect-mongo's CommonJS API uses the named `MongoStore` export.
+The session store waits for Mongoose to connect, then shares that driver's client
+and database.
 Keep the database name in `MONGODB_URL`; there is no separate session-store URL.
 Sessions still use the `sessions` collection, JSON serialization, its native
 `expires` TTL index, and a one-day cookie. Keep `SESSION_SECRET` unchanged during
 this upgrade so existing signed cookies remain usable. No session purge or data
 migration is required for the app's existing unencrypted session format.
 
-The upgrade replaces removed count/deletion APIs and removes obsolete connection
-options. Mongoose 8 keeps unknown query fields rather than stripping them, and
-ObjectId strings must be 24 hexadecimal characters. MLA's URL-ID checks already
-require that format. OAuth already uses promise-based model calls. Instructor
-content and course roles require no edits for this upgrade.
+Updates that need the resulting document use `returnDocument: 'after'` in place
+of the deprecated `new: true`, including roster enrollment and grading-grid
+placeholder upserts. Mongoose still keeps unknown query fields rather than
+stripping them, and ObjectId strings must be 24 hexadecimal characters. MLA's
+URL-ID checks already require that format. The existing schemas use no middleware
+or plugins needing changes for Mongoose 9. Instructor content and course roles
+require no edits for this upgrade.
 
-After deployment, check the database host/name startup messages and the absence
-of connection or session-index errors. In a test course, verify an existing
+Before deployment, confirm the server version is compatible. After deployment,
+check the database host/name startup messages and the absence of connection or
+session-index errors. In a test course, verify an existing
 signed-in browser session, a fresh Google login, and logout; after restarting the
 app, the signed-in session should still work. Also open statistics, the student
-course page and PRA mastery totals, then promote a rostered test student to TA
-and confirm their membership in a second test course is unchanged. Automated
-tests use real Mongoose models, Passport and connect-mongo with synthetic
+course page and PRA mastery totals; enroll a test student, then promote them to TA
+and confirm their membership in a second test course is unchanged. Click the
+grading-grid "+" link twice for a student with no answer and confirm both clicks
+open the same answer. Save an ordinary answer and review in the test course.
+Automated tests use real Mongoose models, Passport and connect-mongo with synthetic
 collection I/O; a deployed smoke test is still needed for Atlas connectivity,
 index permissions and persistence.
 
-See the upstream [Mongoose 7 migration guide](https://mongoosejs.com/docs/migrating_to_7.html),
-[Mongoose 8 migration guide](https://mongoosejs.com/docs/migrating_to_8.html), and
-[connect-mongo migration guide](https://github.com/jdesboeufs/connect-mongo/blob/v5.1.0/MIGRATION_V4.md).
+See the upstream [Mongoose 9 migration guide](https://mongoosejs.com/docs/migrating_to_9.html),
+[connect-mongo 6 changelog](https://github.com/jdesboeufs/connect-mongo/blob/v6.0.0/CHANGELOG.md),
+and [MongoDB driver upgrade guide](https://www.mongodb.com/docs/drivers/node/current/reference/upgrade/).
 
 ### Answer image storage
 

@@ -237,7 +237,7 @@ Setting up the MongoDB database connection
 const session = require("express-session");
 // This allows the session variables to be stored in the database
 // so we can use multiple servers with the same session data
-const MongoStore = require("connect-mongo");
+const {MongoStore} = require("connect-mongo");
 // END OF AUTHENTICATION MODULES
 
 // INITIALIZING THE MONGOOSE DATABASE CONNECTION
@@ -405,7 +405,7 @@ app.get("/approveInstructor/:userId", isAdmin,
               .findOneAndUpdate(
                 {userId},
                 {$set:{status:"active"}},
-                {new:true});
+                {returnDocument: 'after'});
       res.redirect("/instructors");
     } catch (e) {
       next(e);
@@ -812,7 +812,7 @@ app.post("/addStudents/:courseId", authorize, isOwner,
         courseId: id,
         createdAt: new Date(),
       };
-      let cm = await CourseMember.findOneAndUpdate({studentId: z._id, courseId: id}, registration, {upsert: true, new: true});
+      let cm = await CourseMember.findOneAndUpdate({studentId: z._id, courseId: id}, registration, {upsert: true, returnDocument: 'after'});
 
     }
     let users = await User.find({googleemail: {$in: emails}});
@@ -4603,7 +4603,7 @@ try {
       pendingReviewers: [],
       createdAt: new Date(),
     }},
-    {upsert: true, new: true});
+    {upsert: true, returnDocument: 'after'});
 
   res.redirect("/showReviewsOfAnswer/" + courseId + "/" + psetId + "/" + answer._id);
 } catch (e) {
