@@ -3,19 +3,120 @@ const assert = require('node:assert/strict');
 const {EventEmitter} = require('node:events');
 const session = require('express-session');
 const {Passport} = require('passport');
-const MongoStore = require('connect-mongo');
+const {MongoStore} = require('connect-mongo');
 const mongoose = require('mongoose');
 const {load} = require('./helpers/load.cjs');
 const {fixture, serve} = require('./helpers/app.cjs');
-const {id} = require('./helpers/models.cjs');
+const {id, equal} = require('./helpers/models.cjs');
 
 // Compile every production schema/plugin, but replace collection I/O only.
-// Queries, ObjectId casting, document validation and saves use real Mongoose 8.
+// Queries, ObjectId casting, document validation and saves use real Mongoose 9.
 const fs = require('node:fs');
 const path = require('node:path');
 const modelDirectory = path.join(__dirname, '../models');
 const realModels = Object.fromEntries(fs.readdirSync(modelDirectory).filter(file => file.endsWith('.js'))
   .map(file => [path.basename(file, '.js'), require(path.join(modelDirectory, file))]));
+
+// Model queries stay real; only the driver's collection operation is synthetic.
+function realUpdates(t, f, name) {
+  const Model = realModels[name];
+  const rows = f.db[name].rows;
+  const calls = [], results = [];
+  t.mock.method(Model.collection, 'findOneAndUpdate', async (filter, update, options) => {
+    calls.push({filter, update, options});
+    for (const value of Object.values(filter)) assert(value instanceof mongoose.Types.ObjectId);
+    let row = rows.find(row => Object.entries(filter).every(([key, value]) => equal(row[key], value)));
+    const before = row ? {...row} : null;
+    if (!row && options.upsert) {
+      row = {_id: id(950), ...filter, ...update.$setOnInsert};
+      rows.push(row);
+    }
+    if (row) Object.assign(row, update.$set);
+    return options.returnDocument === 'after' ? (row ? {...row} : null) : before;
+  });
+  f.db[name].findOneAndUpdate = async (...args) => {
+    const result = await Model.findOneAndUpdate(...args);
+    results.push(result);
+    return result;
+  };
+  return {calls, results};
+}
+
+test('instructor reactivation returns the updated real document and preserves its identity', async t => {
+  const f = fixture();
+  f.db.User.rows.find(user => equal(user._id, f.ids.outsider)).googleemail = 'admin@example.test';
+  const instructor = f.db.Instructor.rows[0];
+  instructor.status = 'inactive';
+  const {calls, results} = realUpdates(t, f, 'Instructor');
+  await serve(f.app, async request => {
+    const response = await request(`/approveInstructor/${f.ids.owner}`, {user: f.ids.outsider});
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.get('location'), '/instructors');
+  });
+  assert.equal(calls.length, 1);
+  assert(equal(calls[0].filter.userId, f.ids.owner));
+  assert(results[0] instanceof realModels.Instructor);
+  assert.equal(results[0].status, 'active');
+  assert(equal(results[0]._id, instructor._id));
+  assert.equal(f.db.Instructor.rows.length, 1);
+});
+
+test('roster enrollment upserts a real membership and retains existing roles and other courses', async t => {
+  const f = fixture();
+  f.db.CourseMember.rows.push({_id: id(940), courseId: f.ids.otherCourse, studentId: f.ids.outsider, role: 'grader'});
+  const otherCourse = JSON.stringify(f.db.CourseMember.rows.filter(row => equal(row.courseId, f.ids.otherCourse)));
+  const {calls, results} = realUpdates(t, f, 'CourseMember');
+  await serve(f.app, async request => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await request(`/addStudents/${f.ids.course}`, {user: f.ids.owner, method: 'POST',
+        headers: {'content-type': 'application/x-www-form-urlencoded'},
+        body: new URLSearchParams({emails: 'outsider@example.test\nta@example.test'})});
+      assert.equal(response.status, 302);
+      assert.equal(response.headers.get('location'), `/showRoster/${f.ids.course}`);
+    }
+  });
+  assert.equal(calls.length, 4);
+  for (const result of results) {
+    assert(result instanceof realModels.CourseMember);
+    assert(result.createdAt instanceof Date);
+    assert(equal(result.courseId, f.ids.course));
+  }
+  assert.equal(results[0].role, 'student', 'new membership retains its schema default');
+  assert.equal(results[1].role, 'ta', 'enrollment does not demote an existing TA');
+  assert(equal(results[0]._id, results[2]._id), 're-enrollment reuses the membership');
+  assert.equal(f.db.CourseMember.rows.filter(row => equal(row.courseId, f.ids.course) && equal(row.studentId, f.ids.outsider)).length, 1);
+  assert.equal(JSON.stringify(f.db.CourseMember.rows.filter(row => equal(row.courseId, f.ids.otherCourse))), otherCourse);
+});
+
+test('grading-grid upserts return a real answer and reuse it without overwriting submitted content', async t => {
+  const f = fixture();
+  const {calls, results} = realUpdates(t, f, 'Answer');
+  const submitted = JSON.stringify(f.db.Answer.rows);
+  await serve(f.app, async request => {
+    const plus = student => `/gradeProblemWithoutAnswer/${f.ids.course}/${f.ids.pset}/${f.ids.problem}/${student}`;
+    const first = await request(plus(f.ids.student), {user: f.ids.ta});
+    assert.equal(first.status, 302);
+    const location = first.headers.get('location');
+    assert.equal(location, `/showReviewsOfAnswer/${f.ids.course}/${f.ids.pset}/${results[0]._id}`);
+    const second = await request(plus(f.ids.student), {user: f.ids.ta});
+    assert.equal(second.status, 302);
+    assert.equal(second.headers.get('location'), location);
+    const existing = await request(plus(f.ids.classmate), {user: f.ids.ta});
+    assert.equal(existing.status, 302);
+    assert.equal(existing.headers.get('location'), `/showReviewsOfAnswer/${f.ids.course}/${f.ids.pset}/${f.ids.answer}`);
+  });
+  assert.equal(calls.length, 3);
+  for (const result of results) assert(result instanceof realModels.Answer);
+  assert.equal(results[0].answer, 'no answer');
+  assert.equal(results[0].numReviews, 0);
+  assert.deepEqual([...results[0].pendingReviewers], []);
+  assert(results[0].createdAt instanceof Date);
+  assert(equal(results[0].psetId, f.ids.pset));
+  assert(equal(results[0]._id, results[1]._id));
+  assert.equal(results[2].answer, 'protected answer');
+  assert.equal(JSON.stringify(f.db.Answer.rows.slice(0, 2)), submitted);
+  assert.equal(f.db.Answer.rows.length, 3);
+});
 
 test('Google-only users retain the email index and leave hidden legacy password values untouched on save', async t => {
   const User = realModels.User;
@@ -183,7 +284,7 @@ test('real MongoStore preserves OAuth state, login, legacy sessions, expiry and 
         assert.equal(JSON.stringify(options), JSON.stringify({family: 4}));
         return ready;
       }},
-      'connect-mongo': {create(options) {const store = MongoStore.create(options); stores.push(store); return store;}},
+      'connect-mongo': {MongoStore: {create(options) {const store = MongoStore.create(options); stores.push(store); return store;}}},
     }}).app;
   }
   const firstApp = build();
@@ -250,7 +351,7 @@ test('real query casting retains course constraints and rejects malformed Object
   await assert.rejects(Answer.findOne({courseId: 'invalid-id'}), {name: 'CastError'});
   assert.equal(calls.length, 1);
   const query = Answer.findOne({courseId: String(id(1)), nonexistentField: 'synthetic'});
-  assert.equal(query.cast().nonexistentField, 'synthetic', 'Mongoose 8 defaults do not silently strip unknown filters');
+  assert.equal(query.cast().nonexistentField, 'synthetic', 'Mongoose defaults do not silently strip unknown filters');
 });
 
 test('a rejected shared connection retains the fatal startup diagnostic and exit', () => {
